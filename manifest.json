@@ -1,0 +1,15 @@
+{
+ "name": "Листы персонажей",
+ "version": "1.0.0",
+ "manifest_version": 1,
+ "description": "Листы и броски",
+ "icon": "/owlbear-sheets/icon.svg",
+ "background_url": "/owlbear-sheets/background.html",
+ "action": {
+  "title": "Листы",
+  "icon": "/owlbear-sheets/icon.svg",
+  "popover": "/owlbear-sheets/index.html",
+  "width": 500,
+  "height": 640
+ }
+}

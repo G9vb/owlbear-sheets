@@ -2,6 +2,7 @@ import OBR from "https://cdn.jsdelivr.net/npm/@owlbear-rodeo/sdk@3.1.0/+esm";
 const KEY = "com.vadim.sheets/c/";
 const ABIL = [["str", "Сила"], ["dex", "Ловкость"], ["con", "Телосложение"], ["int", "Интеллект"], ["wis", "Мудрость"], ["cha", "Харизма"]];
 const SKILLS = [["Акробатика","dex"],["Анализ","int"],["Атлетика","str"],["Внимательность","wis"],["Выживание","wis"],["Выступление","cha"],["Запугивание","cha"],["История","int"],["Ловкость рук","dex"],["Магия","int"],["Медицина","wis"],["Обман","cha"],["Природа","int"],["Проницательность","wis"],["Религия","int"],["Скрытность","dex"],["Убеждение","cha"],["Уход за животными","wis"]];
+const ICONS = ["🤸","🔍","🏋","👁","🏕","🎭","😠","📜","🖐","🔮","⚕","🃏","🌿","🧠","⛪","🥷","🗣","🐾"];
 const $ = id => document.getElementById(id);
 let chars = {}, gm = false, player = "", current = localStorage.getItem("vadim-sheet"), tab = "main", editing = false, mode = 0, secret = false;
 
@@ -21,6 +22,17 @@ async function save(id, c) {
 // Свои 3D-кубики: значения выпадают здесь, а кубики у всех падают ровно на них.
 const ME = "com.vadim.sheets";
 const notation = text => (text || "").toLowerCase().replace(/\s/g, "").replace(/[кд]/g, "d");
+// Смайлик по тому, что бросалось.
+function emoji(what) {
+  if (what.endsWith(", крит")) return "💥";
+  if (what.endsWith(", урон")) return "🩸";
+  if (what.startsWith("спасбросок")) return "🛡";
+  if (what === "инициатива") return "⚡";
+  const ability = ABIL.findIndex(([, name]) => name === what);
+  if (ability >= 0) return ["💪", "🏹", "❤️", "📚", "🦉", "🗣"][ability];
+  const skill = SKILLS.findIndex(([name]) => name === what);
+  return skill >= 0 ? ICONS[skill] : "🎯";
+}
 function roll(label, formula) {
   if (!formula) return;
   let total = 0, natural = 0;
@@ -35,11 +47,14 @@ function roll(label, formula) {
     total += k * kept;
     if (sides === "20") natural = kept;
   }
-  const text = `${label}: ${total} (${formula})${natural === 20 ? " КРИТ!" : natural === 1 ? " провал" : ""}`;
-  $("log").textContent = "Кубики летят…";
-  setTimeout(() => { $("log").textContent = text; }, 2200);
+  // Показываем только имя персонажа и итог.
+  const cut = label.indexOf(": "), who = label.slice(0, cut), what = label.slice(cut + 2);
+  const text = `${who} · ${emoji(what)} ${what.toUpperCase()}: ${total}`;
+  $("log").textContent = "…";
+  setTimeout(() => { $("log").textContent = text; }, 1800);
   const throwing = dice.length ? `${dice.join("+")}@${values.join(",")}` : "";
-  OBR.broadcast.sendMessage(ME + "/throw", { throwing, text: secret ? "🕶 " + text : player + " · " + text }, { destination: secret ? "LOCAL" : "ALL" });
+  // Скрытые броски возможны только у мастера.
+  OBR.broadcast.sendMessage(ME + "/throw", { throwing, text }, { destination: gm && secret ? "LOCAL" : "ALL" });
 }
 const announce = text => { $("log").textContent = text; };
 const d20 = (c, label, bonus) => roll(`${c.name}: ${label}`, (mode ? "2d20" + (mode > 0 ? "kh1" : "kl1") : "d20") + (bonus ? sign(bonus) : ""));
@@ -48,6 +63,7 @@ const critical = formula => formula.replace(/(\d*)d(\d+)/g, (_, n, sides) => (Nu
 const attacksOf = c => Array.isArray(c.attacks) ? c.attacks : String(c.attacks || "").split("\n").filter(Boolean)
   .map(l => { const [n, hit = "", dmg = ""] = l.split(";").map(x => x.trim()); return { n, type: "hit", hit, dmg }; });
 const notesOf = c => Array.isArray(c.notes) ? c.notes : c.notes ? [{ n: "Заметки", type: "note", text: c.notes }] : [];
+const opened = new Set();
 const NOTE = { spell: ["✨", "Заклинание без урона и лечения", "#a970ff"], feat: ["⭐", "Умение", "#ffd45e"], note: ["📝", "Заметка", "#6b7394"] };
 
 // Редактор списка: строки с полями, «+» и «✕».
@@ -87,10 +103,6 @@ function editor(id, c) {
     return btn(["○ ", "● ", "◉ "][level] + name, () => { draft.skills[name] = (level + 1) % 3; if (!draft.skills[name]) delete draft.skills[name]; drawSkills(); }, level);
   }));
   drawSkills();
-  const picture = btn(draft.img ? "Заменить картинку листа" : "Выбрать картинку листа", async () => {
-    const [file] = await OBR.assets.downloadImages(false);
-    if (file) { draft.img = file.image.url; picture.textContent = "Картинка выбрана ✔"; }
-  });
   return el("div", {}, field("Имя", "name"), field("Класс и уровень", "info"),
     el("div", { className: "grid" }, field("Макс. HP", "max", "number"), field("КД", "ac", "number"), field("Скорость", "speed", "number"), field("Бонус мастерства", "prof", "number")),
     el("div", { className: "grid" }, ...ABIL.map(([k, t]) => field(t, k, "number", draft.abil))),
@@ -100,7 +112,6 @@ function editor(id, c) {
     rows("Заметки и умения", draft.notes, [["n", "Название"], ["type", "", Object.fromEntries(Object.entries(NOTE).map(([k, v]) => [k, v[0] + " " + v[1]]))], ["text", "Описание"]], { n: "", type: "spell", text: "" }),
     rows("Инвентарь", draft.inv, [["n", "Предмет"], ["q", "Количество"], ["text", "Описание"]], { n: "", q: 1, text: "" }),
     field("Ресурсы: Название; сколько (Ячейки 1 круга; 4)", "res", "area"),
-    picture,
     el("div", { className: "row" },
       btn("Сохранить", () => { editing = false; draft.hp = Math.min(draft.hp, draft.max); save(id, draft); }, true),
       btn("Отмена", () => { editing = false; render(); }),
@@ -137,19 +148,26 @@ const TABS = {
           return btn(`${c.saves.includes(k) ? "● " : "○ "}${t} ${sign(bonus)}`, () => d20(c, "спасбросок: " + t, bonus), c.saves.includes(k));
         })))];
   }],
-  skills: ["Навыки", (id, c) => [el("div", { className: "grid two" }, ...SKILLS.map(([name, a]) => {
+  skills: ["Навыки", (id, c) => [el("div", { className: "grid two" }, ...SKILLS.map(([name, a], i) => {
     const level = c.skills[name] ?? 0, bonus = mod(c, a) + level * c.prof;
-    return btn(`${name} ${sign(bonus)}`, () => d20(c, name, bonus), level);
+    return btn(`${ICONS[i]} ${name}  ${sign(bonus)}`, () => d20(c, name, bonus), level);
   }))]],
   fight: ["Бой", (id, c) => [
     ...attacksOf(c).map(a => {
-      const dmg = notation(a.dmg), save = a.type === "save";
-      return el("div", { className: "card" + (save ? " save" : "") },
-        el("b", { textContent: (save ? "🌀 " : "⚔ ") + a.n }), save ? el("span", { className: "tag", textContent: a.dc || "спасбросок" }) : "",
-        el("div", { className: "row" },
-          save ? "" : btn("🎯 Попадание " + sign(Number(a.hit) || 0), () => d20(c, a.n, Number(a.hit) || 0)),
-          dmg ? btn("🩸 Урон " + dmg, () => roll(`${c.name}: ${a.n}, урон`, dmg)) : "",
-          dmg && !save ? btn("💥 Крит", () => roll(`${c.name}: ${a.n}, крит`, critical(dmg))) : ""));
+      const dmg = notation(a.dmg), save = a.type === "save", hit = Number(a.hit) || 0;
+      const big = (icon, title, value, cls, action) => {
+        const b = btn("", action);
+        b.className = "act " + cls;
+        b.append(el("small", { textContent: icon + " " + title }), el("span", { textContent: value }));
+        return b;
+      };
+      return el("div", { className: "card attack" + (save ? " save" : "") },
+        el("div", { className: "title" }, (save ? "🌀 " : "⚔ ") + a.n),
+        save ? el("div", { className: "dc", textContent: "Цель спасается: " + (a.dc || "—") }) : "",
+        el("div", { className: "acts" },
+          save ? "" : big("🎯", "Попадание", sign(hit), "hit", () => d20(c, a.n, hit)),
+          dmg ? big("🩸", "Урон", dmg, "dmg", () => roll(`${c.name}: ${a.n}, урон`, dmg)) : "",
+          dmg && !save ? big("💥", "Крит", critical(dmg), "crit", () => roll(`${c.name}: ${a.n}, крит`, critical(dmg))) : ""));
     }),
     ...lines(c.res).map(([name, count]) => {
       const max = Math.min(20, Number(count) || 1), used = c.used[name] ?? 0;
@@ -157,12 +175,16 @@ const TABS = {
         btn(i < max - used ? "●" : "○", () => save(id, { ...c, used: { ...c.used, [name]: i < max - used ? max - i : max - i - 1 } }))));
     }),
     el("div", { className: "row" }, btn("Долгий отдых", () => save(id, { ...c, hp: c.max, used: {} })))]],
-  notes: ["Заметки", (id, c) => notesOf(c).map(note => {
-    const [icon, title, color] = NOTE[note.type] ?? NOTE.note;
-    const card = el("div", { className: "card" }, el("b", { textContent: `${icon} ${note.n}` }), el("span", { className: "tag", textContent: title }),
-      el("div", { textContent: note.text, style: "white-space:pre-wrap" }));
-    card.style.borderLeft = "4px solid " + color;
-    return card;
+  notes: ["Заметки", (id, c) => Object.entries(NOTE).flatMap(([type, [icon, title, color]]) => {
+    const list = notesOf(c).filter(n => (NOTE[n.type] ? n.type : "note") === type);
+    if (!list.length) return [];
+    return [el("h4", { textContent: `${icon} ${title}` }), ...list.map(note => {
+      const key = id + note.n;
+      const card = el("details", { open: opened.has(key) }, el("summary", { textContent: note.n }), el("p", { textContent: note.text }));
+      card.ontoggle = () => { if (card.open) opened.add(key); else opened.delete(key); };
+      card.style.borderLeftColor = color;
+      return card;
+    })];
   })],
   inv: ["Инвентарь", (id, c) => {
     const items = c.inv ?? [];
@@ -178,12 +200,6 @@ const TABS = {
         name.blur(); save(id, { ...c, inv });
       }))];
   }],
-  sheet: ["Лист", (id, c) => {
-    if (!c.img) return [el("p", { textContent: "Картинка листа не выбрана." })];
-    const img = el("img", { src: c.img });
-    img.onclick = () => img.classList.toggle("big");
-    return [el("div", { style: "overflow:auto;max-height:500px" }, img)];
-  }]
 };
 function render() {
   if (editing && $("view").dataset.editing === current) return;
@@ -191,15 +207,21 @@ function render() {
   const ids = Object.keys(chars).sort();
   if (!chars[current]) current = ids[0];
   $("who").replaceChildren(...ids.map(id => btn(chars[id].name, () => { current = id; editing = false; localStorage.setItem("vadim-sheet", id); render(); }, id === current)));
+  if (gm && chars[current]) {
+    const pen = btn("✎", () => { editing = true; $("view").dataset.editing = ""; render(); }, editing);
+    pen.title = "Изменить";
+    $("who").prepend(pen);
+  }
   if (gm) $("who").append(btn("+ Герой", () => { current = Date.now().toString(36); editing = true; save(current, blank()); }));
   const c = chars[current];
   $("view").dataset.editing = editing ? current : "";
   if (!c) { $("tabs").replaceChildren(); $("view").replaceChildren(gm ? "Нажмите «+ Герой»." : "Мастер ещё не добавил персонажей."); return; }
   if (editing) { $("tabs").replaceChildren(); $("view").replaceChildren(editor(current, c)); return; }
+  if (!TABS[tab]) tab = "main";
   $("tabs").replaceChildren(...Object.entries(TABS).map(([k, [title]]) => btn(title, () => { tab = k; render(); }, k === tab)),
     btn(["Помеха", "Обычный", "Преимущество"][mode + 1], () => { mode = mode === 1 ? -1 : mode + 1; render(); }, mode));
-  if (gm) $("tabs").append(btn(secret ? "Тайный бросок" : "Видят все", () => { secret = !secret; render(); }, secret),
-    btn("✎ Изменить", () => { editing = true; $("view").dataset.editing = ""; render(); }));
+  if (gm) $("tabs").append(btn(secret ? "Тайный бросок" : "Видят все", () => { secret = !secret; render(); }, secret));
+  if (!TABS[tab]) tab = "main";
   $("view").replaceChildren(...TABS[tab][1](current, c));
 }
 const load = meta => {

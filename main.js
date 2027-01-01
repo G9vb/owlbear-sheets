@@ -10,7 +10,7 @@ const btn = (text, onclick, on) => el("button", { textContent: text, onclick, cl
 const sign = n => (n >= 0 ? "+" : "") + n;
 const mod = (c, a) => Math.floor(((c.abil[a] ?? 10) - 10) / 2);
 const die = n => 1 + crypto.getRandomValues(new Uint32Array(1))[0] % n;
-const blank = () => ({ name: "Новый герой", info: "", hp: 10, max: 10, ac: 10, speed: 30, prof: 2, abil: {}, saves: [], skills: {}, attacks: "", res: "", used: {}, notes: "", img: "" });
+const blank = () => ({ name: "Новый герой", info: "", hp: 10, max: 10, ac: 10, speed: 30, prof: 2, abil: {}, saves: [], skills: {}, attacks: [], res: "", used: {}, notes: [], inv: [], img: "" });
 
 async function save(id, c) {
   chars[id] = c;
@@ -18,32 +18,59 @@ async function save(id, c) {
   catch { $("log").textContent = "Не сохранилось: память комнаты заполнена. Сократите заметки."; }
   render();
 }
-// Бросок: формула вида 2d6+3.
-function dice(formula, times = 1) {
-  let total = 0;
-  for (const [, sg, n, sides, flat] of formula.replace(/\s/g, "").replace(/к|д/gi, "d").matchAll(/([+-]?)(?:(\d*)d(\d+)|(\d+))/gi)) {
+// Свои 3D-кубики: значения выпадают здесь, а кубики у всех падают ровно на них.
+const ME = "com.vadim.sheets";
+const notation = text => (text || "").toLowerCase().replace(/\s/g, "").replace(/[кд]/g, "d");
+function roll(label, formula) {
+  if (!formula) return;
+  let total = 0, natural = 0;
+  const dice = [], values = [];
+  for (const [, sg, n, sides, keep, flat] of formula.matchAll(/([+-]?)(?:(\d*)d(\d+)(k[hl]1)?|(\d+))/g)) {
     const k = sg === "-" ? -1 : 1;
-    if (flat) total += k * Number(flat);
-    else for (let i = 0; i < (Number(n) || 1) * times; i++) total += k * die(Number(sides));
+    if (flat) { total += k * Number(flat); continue; }
+    const count = Math.min(Number(n) || 1, 20), got = Array.from({ length: count }, () => die(Number(sides)));
+    dice.push(`${count}d${sides}`);
+    values.push(...got);
+    const kept = keep === "kh1" ? Math.max(...got) : keep === "kl1" ? Math.min(...got) : got.reduce((a, b) => a + b, 0);
+    total += k * kept;
+    if (sides === "20") natural = kept;
   }
-  return total;
+  const text = `${label}: ${total} (${formula})${natural === 20 ? " КРИТ!" : natural === 1 ? " провал" : ""}`;
+  $("log").textContent = "Кубики летят…";
+  setTimeout(() => { $("log").textContent = text; }, 2200);
+  const throwing = dice.length ? `${dice.join("+")}@${values.join(",")}` : "";
+  OBR.broadcast.sendMessage(ME + "/throw", { throwing, text: secret ? "🕶 " + text : player + " · " + text }, { destination: secret ? "LOCAL" : "ALL" });
 }
-function announce(text) {
-  $("log").textContent = text;
-  if (!secret) OBR.broadcast.sendMessage("com.vadim.sheets/roll", { text: player + " · " + text }, { destination: "REMOTE" });
-}
-function d20(c, label, bonus, damage) {
-  const a = die(20), b = die(20);
-  const n = mode > 0 ? Math.max(a, b) : mode < 0 ? Math.min(a, b) : a;
-  let text = `${c.name}: ${label} ${n + bonus} (d20=${n}${mode ? ` из ${a} и ${b}` : ""} ${sign(bonus)})`;
-  if (n === 20) text += " КРИТ!";
-  if (n === 1) text += " провал";
-  if (damage) text += `, урон ${dice(damage, n === 20 ? 2 : 1)}`;
-  announce(text);
+const announce = text => { $("log").textContent = text; };
+const d20 = (c, label, bonus) => roll(`${c.name}: ${label}`, (mode ? "2d20" + (mode > 0 ? "kh1" : "kl1") : "d20") + (bonus ? sign(bonus) : ""));
+// Крит удваивает кости урона.
+const critical = formula => formula.replace(/(\d*)d(\d+)/g, (_, n, sides) => (Number(n) || 1) * 2 + "d" + sides);
+const attacksOf = c => Array.isArray(c.attacks) ? c.attacks : String(c.attacks || "").split("\n").filter(Boolean)
+  .map(l => { const [n, hit = "", dmg = ""] = l.split(";").map(x => x.trim()); return { n, type: "hit", hit, dmg }; });
+const notesOf = c => Array.isArray(c.notes) ? c.notes : c.notes ? [{ n: "Заметки", type: "note", text: c.notes }] : [];
+const NOTE = { spell: ["✨", "Заклинание без урона и лечения", "#a970ff"], feat: ["⭐", "Умение", "#ffd45e"], note: ["📝", "Заметка", "#6b7394"] };
+
+// Редактор списка: строки с полями, «+» и «✕».
+function rows(title, list, fields, empty) {
+  const box = el("div");
+  const draw = () => box.replaceChildren(el("h4", { textContent: title }), ...list.map((item, i) => el("div", { className: "card" },
+    ...fields.map(([prop, hint, options]) => {
+      const input = options ? el("select", {}, ...Object.entries(options).map(([value, textContent]) => el("option", { value, textContent })))
+        : el(prop === "text" ? "textarea" : "input", { placeholder: hint });
+      input.value = item[prop] ?? "";
+      input.oninput = () => { item[prop] = input.value; };
+      return input;
+    }), btn("✕ Убрать", () => { list.splice(i, 1); draw(); }))),
+    btn("+ Добавить", () => { list.push({ ...empty }); draw(); }));
+  draw();
+  return box;
 }
 
 function editor(id, c) {
   const draft = structuredClone(c);
+  draft.attacks = structuredClone(attacksOf(c));
+  draft.notes = structuredClone(notesOf(c));
+  draft.inv ??= [];
   const field = (title, prop, type = "text", obj = draft) => {
     const input = el(type === "area" ? "textarea" : "input", { value: obj[prop] ?? (type === "number" ? 10 : "") });
     if (type === "area") input.rows = 4; else input.type = type;
@@ -68,9 +95,12 @@ function editor(id, c) {
     el("div", { className: "grid" }, field("Макс. HP", "max", "number"), field("КД", "ac", "number"), field("Скорость", "speed", "number"), field("Бонус мастерства", "prof", "number")),
     el("div", { className: "grid" }, ...ABIL.map(([k, t]) => field(t, k, "number", draft.abil))),
     saves, el("h4", { textContent: "Навыки (○ нет, ● владение, ◉ компетентность)" }), skills,
-    field("Атаки, по одной в строке: Название; бонус; урон (Булава; +5; 1d6+3)", "attacks", "area"),
+    rows("Атаки и заклинания", draft.attacks, [["n", "Название"], ["type", "", { hit: "Бросок на попадание", save: "Цель делает спасбросок" }],
+      ["hit", "Бонус попадания (+5)"], ["dc", "Спасбросок (Тел СЛ 13)"], ["dmg", "Урон (1d8+3)"]], { n: "", type: "hit", hit: "+0", dc: "", dmg: "" }),
+    rows("Заметки и умения", draft.notes, [["n", "Название"], ["type", "", Object.fromEntries(Object.entries(NOTE).map(([k, v]) => [k, v[0] + " " + v[1]]))], ["text", "Описание"]], { n: "", type: "spell", text: "" }),
+    rows("Инвентарь", draft.inv, [["n", "Предмет"], ["q", "Количество"], ["text", "Описание"]], { n: "", q: 1, text: "" }),
     field("Ресурсы: Название; сколько (Ячейки 1 круга; 4)", "res", "area"),
-    field("Заметки, умения", "notes", "area"), picture,
+    picture,
     el("div", { className: "row" },
       btn("Сохранить", () => { editing = false; draft.hp = Math.min(draft.hp, draft.max); save(id, draft); }, true),
       btn("Отмена", () => { editing = false; render(); }),
@@ -84,6 +114,7 @@ function editor(id, c) {
 const lines = text => text.split("\n").map(l => l.split(";").map(x => x.trim())).filter(p => p[0]);
 const TABS = {
   main: ["Главное", (id, c) => {
+    const ratio = c.max > 0 ? Math.max(0, Math.min(1, c.hp / c.max)) : 0;
     const hp = el("input", { placeholder: "-7 или +5" });
     hp.onkeydown = e => {
       const text = hp.value.trim(), n = Number(text);
@@ -91,28 +122,62 @@ const TABS = {
       hp.blur();
       save(id, { ...c, hp: Math.max(0, Math.min(c.max, /^[+-]/.test(text) ? c.hp + n : n)) });
     };
-    return [el("h4", { textContent: `HP ${c.hp} / ${c.max}   ·   КД ${c.ac}   ·   Скорость ${c.speed}` }), el("div", { className: "row" }, hp, "Enter"),
-      el("div", { className: "row" }, btn("Инициатива " + sign(mod(c, "dex")), () => d20(c, "инициатива", mod(c, "dex")))),
-      el("h4", { textContent: "Проверки" }), el("div", { className: "grid" }, ...ABIL.map(([k, t]) => btn(`${t} ${sign(mod(c, k))}`, () => d20(c, t, mod(c, k))))),
-      el("h4", { textContent: "Спасброски" }), el("div", { className: "grid" }, ...ABIL.map(([k, t]) => {
-        const bonus = mod(c, k) + (c.saves.includes(k) ? c.prof : 0);
-        return btn(`${t} ${sign(bonus)}`, () => d20(c, "спасбросок: " + t, bonus), c.saves.includes(k));
-      }))];
+    const fill = el("i");
+    fill.style.width = ratio * 100 + "%";
+    fill.style.background = ratio > 0.5 ? "#4caf50" : ratio > 0.25 ? "#f0a020" : "#e53935";
+    return [el("div", { className: "card" },
+        el("div", { className: "row" }, el("b", { textContent: `❤ ${c.hp} / ${c.max}` }), hp, el("span", { className: "tag", textContent: "🛡 КД " + c.ac }), el("span", { className: "tag", textContent: "👣 " + c.speed })),
+        el("div", { className: "bar" }, fill)),
+      el("div", { className: "row" }, btn("⚡ Инициатива " + sign(mod(c, "dex")), () => d20(c, "инициатива", mod(c, "dex"))), el("span", { textContent: c.info })),
+      el("div", { className: "cols" },
+        el("div", {}, el("h4", { textContent: "Характеристики" }), ...ABIL.map(([k, t]) =>
+          btn(`${t}  ${c.abil[k] ?? 10} (${sign(mod(c, k))})`, () => d20(c, t, mod(c, k))))),
+        el("div", {}, el("h4", { textContent: "Спасброски" }), ...ABIL.map(([k, t]) => {
+          const bonus = mod(c, k) + (c.saves.includes(k) ? c.prof : 0);
+          return btn(`${c.saves.includes(k) ? "● " : "○ "}${t} ${sign(bonus)}`, () => d20(c, "спасбросок: " + t, bonus), c.saves.includes(k));
+        })))];
   }],
   skills: ["Навыки", (id, c) => [el("div", { className: "grid two" }, ...SKILLS.map(([name, a]) => {
     const level = c.skills[name] ?? 0, bonus = mod(c, a) + level * c.prof;
     return btn(`${name} ${sign(bonus)}`, () => d20(c, name, bonus), level);
   }))]],
   fight: ["Бой", (id, c) => [
-    ...lines(c.attacks).map(([name, hit = "", damage = ""]) => el("div", { className: "row" },
-      btn(`⚔ ${name} ${hit} ${damage}`, () => hit ? d20(c, name, Number(hit) || 0, damage) : announce(`${c.name}: ${name} — ${dice(damage)}`)))),
+    ...attacksOf(c).map(a => {
+      const dmg = notation(a.dmg), save = a.type === "save";
+      return el("div", { className: "card" + (save ? " save" : "") },
+        el("b", { textContent: (save ? "🌀 " : "⚔ ") + a.n }), save ? el("span", { className: "tag", textContent: a.dc || "спасбросок" }) : "",
+        el("div", { className: "row" },
+          save ? "" : btn("🎯 Попадание " + sign(Number(a.hit) || 0), () => d20(c, a.n, Number(a.hit) || 0)),
+          dmg ? btn("🩸 Урон " + dmg, () => roll(`${c.name}: ${a.n}, урон`, dmg)) : "",
+          dmg && !save ? btn("💥 Крит", () => roll(`${c.name}: ${a.n}, крит`, critical(dmg))) : ""));
+    }),
     ...lines(c.res).map(([name, count]) => {
       const max = Math.min(20, Number(count) || 1), used = c.used[name] ?? 0;
       return el("div", { className: "row" }, name, ...Array.from({ length: max }, (_, i) =>
         btn(i < max - used ? "●" : "○", () => save(id, { ...c, used: { ...c.used, [name]: i < max - used ? max - i : max - i - 1 } }))));
     }),
     el("div", { className: "row" }, btn("Долгий отдых", () => save(id, { ...c, hp: c.max, used: {} })))]],
-  notes: ["Заметки", (id, c) => [el("div", { textContent: c.notes || "Пусто.", style: "white-space:pre-wrap" })]],
+  notes: ["Заметки", (id, c) => notesOf(c).map(note => {
+    const [icon, title, color] = NOTE[note.type] ?? NOTE.note;
+    const card = el("div", { className: "card" }, el("b", { textContent: `${icon} ${note.n}` }), el("span", { className: "tag", textContent: title }),
+      el("div", { textContent: note.text, style: "white-space:pre-wrap" }));
+    card.style.borderLeft = "4px solid " + color;
+    return card;
+  })],
+  inv: ["Инвентарь", (id, c) => {
+    const items = c.inv ?? [];
+    const change = (i, delta) => save(id, { ...c, inv: items.map((x, n) => n === i ? { ...x, q: Math.max(0, (Number(x.q) || 0) + delta) } : x) });
+    const name = el("input", { placeholder: "Новый предмет" });
+    return [...items.map((item, i) => el("div", { className: "card" },
+        el("div", { className: "row" }, el("b", { textContent: `🎒 ${item.n} × ${item.q}` }), btn("−", () => change(i, -1)), btn("+", () => change(i, 1)),
+          btn("✕", () => save(id, { ...c, inv: items.filter((_, n) => n !== i) }))),
+        el("div", { textContent: item.text || "" }))),
+      el("div", { className: "row" }, name, btn("Добавить", () => {
+        if (!name.value.trim()) return;
+        const inv = [...items, { n: name.value.trim(), q: 1, text: "" }];
+        name.blur(); save(id, { ...c, inv });
+      }))];
+  }],
   sheet: ["Лист", (id, c) => {
     if (!c.img) return [el("p", { textContent: "Картинка листа не выбрана." })];
     const img = el("img", { src: c.img });

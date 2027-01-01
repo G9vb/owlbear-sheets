@@ -1,0 +1,76 @@
+<!doctype html><html lang="ru"><head><meta charset="utf-8"><style>
+html,body{margin:0;height:100%;overflow:hidden;background:transparent;pointer-events:none;font-family:Georgia,"Times New Roman",serif}
+body{display:flex;align-items:center;justify-content:center;color:#f6e7bd;text-align:center}
+#box{position:relative;width:min(92vw,620px);padding:40px 10px;animation:in .22s cubic-bezier(.2,1.6,.4,1) both}
+#glow{position:absolute;inset:-60px;z-index:-1;background:radial-gradient(closest-side,rgba(10,8,14,.92) 35%,rgba(10,8,14,.6) 60%,transparent),radial-gradient(closest-side,var(--glow),transparent);animation:pulse 1.4s ease-in-out infinite alternate}
+#who{font-size:24px;text-shadow:0 2px 6px #000}
+#num{font-size:150px;font-weight:700;line-height:1.05;color:var(--num);text-shadow:0 0 18px var(--glow),0 0 55px var(--glow),0 4px 8px #000}
+#what{font-size:24px;text-transform:uppercase;letter-spacing:1px;overflow-wrap:anywhere;text-shadow:0 2px 6px #000}
+#title{font-size:38px;font-weight:700;margin-top:10px;color:var(--num);text-shadow:0 0 22px var(--glow),0 3px 6px #000}
+body{--num:#fff3cf;--glow:rgba(255,196,80,.75)}
+body.win{--num:#ffd54a;--glow:rgba(255,170,0,.95)}
+body.fail{--num:#ff4040;--glow:rgba(190,0,0,.85)}
+.fail #box{animation:drop .6s ease-out both}
+.fail #title{color:#ff8a8a}
+#rays{position:fixed;left:50%;top:50%;width:160vmax;height:160vmax;margin:-80vmax;z-index:-2;display:none;
+ background:repeating-conic-gradient(rgba(255,200,60,.28) 0 6deg,transparent 6deg 18deg);
+ -webkit-mask:radial-gradient(closest-side,#000 10%,transparent 70%);animation:spin 9s linear infinite,fade 4.5s both}
+.win #rays{display:block}
+.spark{position:fixed;left:50%;top:50%;font-size:30px;color:#ffd54a;text-shadow:0 0 12px #ffae00;animation:fly 1.5s ease-in both}
+.tear{position:fixed;top:30%;font-size:34px;animation:fall 1.8s ease-in infinite}
+@keyframes in{from{transform:scale(.3);opacity:0}}
+@keyframes drop{0%{transform:translateY(-90px);opacity:0}45%{transform:translateY(14px);opacity:1}60%{transform:translateX(-14px)}75%{transform:translateX(11px)}90%{transform:translateX(-5px)}}
+@keyframes pulse{to{opacity:.8;transform:scale(1.07)}}
+@keyframes spin{to{transform:rotate(360deg)}}
+@keyframes fade{0%{opacity:0}15%,75%{opacity:1}100%{opacity:0}}
+@keyframes fly{0%{transform:translate(var(--x),var(--y)) scale(1.6);opacity:0}30%{opacity:1}100%{transform:translate(0,0) scale(.2);opacity:0}}
+@keyframes fall{from{transform:translateY(0);opacity:1}to{transform:translateY(45vh);opacity:0}}
+#tray{position:fixed;inset:0;z-index:-3;transition:opacity .4s}
+#box{display:none}.shown #box{display:block}.shown #tray{opacity:.35}
+</style></head><body><div id="tray"></div><div id="rays"></div><div id="box"><div id="glow"></div><div id="who"></div><div id="num"></div><div id="what"></div><div id="title"></div></div>
+<script type="module">
+const data = JSON.parse(new URLSearchParams(location.search).get("d"));
+const put = (id, text) => { document.getElementById(id).textContent = text; };
+put("who", data.who); put("num", data.total); put("what", data.what);
+const add = (cls, text, style) => { const e = document.createElement("div"); e.className = cls; e.textContent = text; e.style.cssText = style; document.body.append(e); };
+// Эффекты и число появляются, когда кубики упали.
+let revealed = false;
+function reveal() {
+  if (revealed) return;
+  revealed = true;
+  document.body.classList.add("shown");
+if (data.natural === 20) {
+  document.body.classList.add("win");
+  put("title", "✨ Критический успех!!! ✨");
+  // Искры слетаются со всех краёв экрана.
+  for (let i = 0; i < 70; i++) {
+    const a = Math.random() * 6.283, r = 45 + Math.random() * 35;
+    add("spark", i % 3 ? "✦" : "★", `--x:${Math.cos(a) * r}vmax;--y:${Math.sin(a) * r}vmax;animation-delay:${Math.random() * 1.6}s`);
+  }
+}
+if (data.natural === 1) {
+  document.body.classList.add("fail");
+  put("title", "😢 Критический провал… 😢");
+  for (let i = 0; i < 8; i++) add("tear", "💧", `left:${32 + i * 5}%;animation-delay:${Math.random()}s`);
+}
+}
+// Запасной таймер: результат покажется, даже если кубики не загрузились.
+const backup = setTimeout(reveal, 4000);
+try {
+  if (data.throwing) {
+    const base = "https://cdn.jsdelivr.net/npm/@3d-dice/dice-box-threejs@0.0.12/";
+    const { default: DiceBox } = await import(base + "dist/dice-box-threejs.es.js");
+    const box = new DiceBox("#tray", { assetPath: base + "public/", sounds: true, volume: 60, shadows: true,
+      theme_surface: "green-felt", theme_colorset: "white", theme_material: "plastic",
+      baseScale: 70, strength: 2, gravity_multiplier: 600 });
+    await box.initialize();
+    await box.roll(data.throwing);
+  }
+  clearTimeout(backup);
+  reveal();
+} catch (error) {
+  console.error(error);
+  clearTimeout(backup);
+  reveal();
+}
+</script></body></html>

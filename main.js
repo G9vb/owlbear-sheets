@@ -49,12 +49,12 @@ function roll(label, formula) {
   }
   // Показываем только имя персонажа и итог.
   const cut = label.indexOf(": "), who = label.slice(0, cut), what = label.slice(cut + 2);
-  const text = `${who} · ${emoji(what)} ${what.toUpperCase()}: ${total}`;
-  $("log").textContent = "…";
-  setTimeout(() => { $("log").textContent = text; }, 1800);
-  const throwing = dice.length ? `${dice.join("+")}@${values.join(",")}` : "";
+  $("log").textContent = "🎲 …";
+  setTimeout(() => { $("log").textContent = `${who} · ${emoji(what)} ${what.toUpperCase()}: ${total}`; }, 2200);
   // Скрытые броски возможны только у мастера.
-  OBR.broadcast.sendMessage(ME + "/throw", { throwing, text }, { destination: gm && secret ? "LOCAL" : "ALL" });
+  OBR.broadcast.sendMessage(ME + "/throw", { who, what: `${emoji(what)} ${what}`, total, natural,
+      throwing: dice.length ? `${dice.join("+")}@${values.join(",")}` : "" },
+    { destination: gm && secret ? "LOCAL" : "ALL" });
 }
 const announce = text => { $("log").textContent = text; };
 const d20 = (c, label, bonus) => roll(`${c.name}: ${label}`, (mode ? "2d20" + (mode > 0 ? "kh1" : "kl1") : "d20") + (bonus ? sign(bonus) : ""));

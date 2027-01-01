@@ -35,11 +35,11 @@ function emoji(what) {
 }
 function roll(label, formula) {
   if (!formula) return;
-  let total = 0, natural = 0;
+  let total = 0, natural = 0, bonus = 0;
   const dice = [], values = [];
   for (const [, sg, n, sides, keep, flat] of formula.matchAll(/([+-]?)(?:(\d*)d(\d+)(k[hl]1)?|(\d+))/g)) {
     const k = sg === "-" ? -1 : 1;
-    if (flat) { total += k * Number(flat); continue; }
+    if (flat) { total += k * Number(flat); bonus += k * Number(flat); continue; }
     const count = Math.min(Number(n) || 1, 20), got = Array.from({ length: count }, () => die(Number(sides)));
     dice.push(`${count}d${sides}`);
     values.push(...got);
@@ -50,9 +50,11 @@ function roll(label, formula) {
   // Показываем только имя персонажа и итог.
   const cut = label.indexOf(": "), who = label.slice(0, cut), what = label.slice(cut + 2);
   $("log").textContent = "🎲 …";
-  setTimeout(() => { $("log").textContent = `${who} · ${emoji(what)} ${what.toUpperCase()}: ${total}`; }, 2200);
+  setTimeout(() => { $("log").textContent = `${who} · ${emoji(what)} ${what.toUpperCase()}: ${sum ? sum + " = " : ""}${total}`; }, 2200);
+  // «Выпало + модификатор», например 15 + 3.
+  const sum = bonus ? `${total - bonus} ${bonus > 0 ? "+" : "−"} ${Math.abs(bonus)}` : "";
   // Скрытые броски возможны только у мастера.
-  OBR.broadcast.sendMessage(ME + "/throw", { who, what: `${emoji(what)} ${what}`, total, natural,
+  OBR.broadcast.sendMessage(ME + "/throw", { who, what: `${emoji(what)} ${what}`, total, natural, sum,
       throwing: dice.length ? `${dice.join("+")}@${values.join(",")}` : "" },
     { destination: gm && secret ? "LOCAL" : "ALL" });
 }
